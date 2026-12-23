@@ -16,7 +16,7 @@ from typing import Any, Callable, Iterable
 from xml.sax.saxutils import escape as xml_escape
 
 from . import site
-from .ats import ATS_NAMES, FAILURES, fetch_board
+from .ats import ATS_NAMES, FAILURES, RATE_LIMITED, fetch_board
 from .bots import ROBOTS_BOTS
 from .crawlers import blocked_tokens, check_site, tranco_domains
 from .http import SITE_URL
@@ -83,6 +83,14 @@ def collect_companies(limit: int) -> list[dict[str, Any]]:
     boards = sorted((b for b in boards if b.get('ats') in ATS_NAMES), key=lambda b: -(b.get('jobs') or 0))[:limit]
     log(f'ATS: fetching {len(boards)} job boards')
     companies = run_parallel(boards, fetch_board, 32, 'ATS')
+    for round_ in range(2):  # rate-limited boards: wait, then retry with low concurrency
+        if not RATE_LIMITED:
+            break
+        retry = RATE_LIMITED[:]
+        RATE_LIMITED.clear()
+        log(f'ATS: {len(retry)} boards were rate-limited, retrying slowly (round {round_ + 1})')
+        time.sleep(90)
+        companies += run_parallel(retry, fetch_board, 2, 'ATS retry')
     for reason, n in FAILURES.most_common(12):
         log(f'ATS skipped: {n} x {reason}')
     seen: set[str] = set()

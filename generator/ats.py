@@ -211,6 +211,7 @@ def summarize(board: dict[str, Any], jobs: list[dict[str, Any]], total: int) -> 
 
 
 FAILURES: Counter[str] = Counter()
+RATE_LIMITED: list[dict[str, Any]] = []  # retried slowly at the end of the run
 _FAIL_LOCK = threading.Lock()
 
 
@@ -220,6 +221,8 @@ def fetch_board(board: dict[str, Any]) -> dict[str, Any] | None:
     except (LookupError, ValueError, ET.ParseError, KeyError, TypeError, AttributeError) as exc:
         with _FAIL_LOCK:
             FAILURES[f"{board['ats']}: {str(exc)[:40] or type(exc).__name__}"] += 1
+            if 'HTTP 429' in str(exc):
+                RATE_LIMITED.append(board)
         return None
     if total <= 0:
         with _FAIL_LOCK:
