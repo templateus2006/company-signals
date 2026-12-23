@@ -112,6 +112,12 @@ def main(argv: list[str] | None = None) -> int:
 
     updated = datetime.now(UTC).date().isoformat()
     prev = load_snapshot()
+    fresh_baseline = False
+    if prev.get('date'):
+        age = (datetime.fromisoformat(updated) - datetime.fromisoformat(prev['date'])).days
+        if age < 5:  # a re-run within the week: keep last week's baseline, show no "since last week" deltas
+            log(f'Snapshot is only {age} days old: deltas off, baseline kept')
+            prev, fresh_baseline = {}, True
     prev_jobs: dict[str, int] = prev.get('jobs', {})
     prev_blocked: dict[str, list[str]] = prev.get('blocked', {})
 
@@ -164,7 +170,7 @@ def main(argv: list[str] | None = None) -> int:
         shutil.copy(key_file, out / key_file.name)
     (out / 'urls.txt').write_text('\n'.join(SITE_URL + p for p in paths), encoding='utf-8')
 
-    if not args.no_snapshot:
+    if not args.no_snapshot and not fresh_baseline:
         save_snapshot(companies, sites, updated)
     log(f'Wrote {len(paths)} pages to {out}')
     return 0
