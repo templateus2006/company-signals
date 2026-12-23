@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import xml.etree.ElementTree as ET
 from collections import Counter
 from datetime import UTC, datetime
@@ -25,7 +26,7 @@ ATS_NAMES = {
 LIMITER = HostLimiter(
     default=6,
     overrides={
-        'boards-api.greenhouse.io': 8,
+        'boards-api.greenhouse.io': 4,
         'api.lever.co': 4,
         'api.ashbyhq.com': 4,
         'api.smartrecruiters.com': 6,
@@ -79,7 +80,7 @@ def _job(title: Any, location: Any, department: Any, url: Any, posted: Any, remo
 
 
 def _json(url: str) -> Any:
-    r = fetch(url, limiter=LIMITER)
+    r = fetch(url, limiter=LIMITER, retries=3)
     if not r.ok:
         raise LookupError(r.error or f'HTTP {r.status}')
     return json.loads(r.body)
@@ -209,11 +210,19 @@ def summarize(board: dict[str, Any], jobs: list[dict[str, Any]], total: int) -> 
     }
 
 
+FAILURES: Counter[str] = Counter()
+_FAIL_LOCK = threading.Lock()
+
+
 def fetch_board(board: dict[str, Any]) -> dict[str, Any] | None:
     try:
         jobs, total = FETCHERS[board['ats']](board['slug'])
-    except (LookupError, ValueError, ET.ParseError, KeyError, TypeError, AttributeError):
+    except (LookupError, ValueError, ET.ParseError, KeyError, TypeError, AttributeError) as exc:
+        with _FAIL_LOCK:
+            FAILURES[f"{board['ats']}: {str(exc)[:40] or type(exc).__name__}"] += 1
         return None
     if total <= 0:
+        with _FAIL_LOCK:
+            FAILURES[f"{board['ats']}: no open jobs"] += 1
         return None
     return summarize(board, jobs, total)
