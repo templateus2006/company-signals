@@ -1,0 +1,60 @@
+name: Build and deploy
+
+on:
+  schedule:
+    - cron: '17 3 * * 1'  # every Monday 03:17 UTC
+  workflow_dispatch:
+    inputs:
+      ats_limit:
+        description: Job boards to fetch
+        default: '2500'
+      crawler_limit:
+        description: Websites to check
+        default: '3000'
+  push:
+    branches: [main]
+    paths: ['generator/**', '.github/workflows/**']
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Test
+        run: python -m unittest discover -s tests -v
+      - name: Build site
+        run: >
+          python -m generator.build --out site
+          --ats-limit ${{ github.event.inputs.ats_limit || '2500' }}
+          --crawler-limit ${{ github.event.inputs.crawler_limit || '3000' }}
+      - name: Save snapshot for next week's changes
+        run: |
+          git config user.name "company-signals-bot"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/snapshot.json.gz data/top_sites.txt
+          git diff --cached --quiet || git commit -m "Weekly data snapshot $(date -u +%F)"
+          git push || echo "snapshot push skipped"
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v4
+      - name: Notify IndexNow (Bing, Yandex)
+        run: sleep 60 && python -m generator.indexnow site/urls.txt || true
